@@ -100,14 +100,3 @@ WHAT THE LOG SAYS
   SKIPPED    an "optional" entry that is not on this form (normal)
   CHECK FORM also says: CHECK (look at it), PROBLEM (your answer is not an option),
   MISSING (a required question data.json does not answer - add the suggested line).
-
-TESTS (for whoever maintains the app)
-  run_tests.bat runs all tests (about 2 minutes).
-  tests\google_forms\create_test_forms.gs can create test forms in your Google Drive.
-
-SENDING THE APP TO FRIENDS (for whoever maintains the app)
-  Run:  python make_release.py
-  It makes release\Form-Auto-Filler-Windows.zip and release\Form-Auto-Filler-Mac.zip.
-  Send those, not a zip of this folder: they leave out your Google sign-in
-  (browser_data), your documents and logs, and the Mac one keeps its scripts
-  runnable.
