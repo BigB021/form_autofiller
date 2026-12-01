@@ -14,6 +14,7 @@ import os
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from urllib.parse import urlparse
 
 FIELD_TYPES = ("text", "choice", "multi", "dropdown", "file", "tick")
 
@@ -60,7 +61,7 @@ _NUMBER_WORD = re.compile(r"^(\d{1,2})(?:er|ere|re|e|eme|ieme|em|nd|rd|st|th)?$"
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _PHONE = re.compile(r"^\+?[\d\s.\-()]{8,20}$")
-EMAIL_WORDS = {"mail", "email", "courriel"}
+EMAIL_WORDS = {"mail", "email", "courriel", "gmail"}
 PHONE_WORDS = {"telephone", "tel", "portable", "gsm", "mobile", "phone", "whatsapp"}
 PLACEHOLDER_OPTIONS = {"choisir", "selectionner", "select", "choose"}
 
@@ -519,6 +520,29 @@ def check_structure(pages, fields, aliases=None, auto_tick=True):
         else:
             entries.append(("NEW", f'optional question not in data.json: "{card["title"]}" (page {page_no})'))
     return entries
+
+
+# ---------------------------------------------------------------- the form link
+def is_form_url(url):
+    """Is this the address of a Google Form (docs.google.com/forms/...)?"""
+    u = urlparse(str(url).strip())
+    return u.netloc.lower().endswith("docs.google.com") and u.path.startswith("/forms/")
+
+
+def link_warning(url):
+    """A warning about a form link that is probably wrong, or None if it looks fine.
+    Not a blocking error: a link from another shortener (bit.ly...) can still lead to a form."""
+    u = urlparse(str(url).strip())
+    host = u.netloc.lower()
+    if host == "forms.gle":
+        return None  # Google's own short link
+    if is_form_url(url):
+        if re.search(r"/edit(|$)", u.path):
+            return ("This is the EDIT link of the form (the one its owner uses to change it). Use the link "
+                    "the owner shares with people (it usually ends with /viewform).")
+        return None
+    return ("This link does not look like a Google Form link. A form link starts with "
+            "https://docs.google.com/forms/ or https://forms.gle/")
 
 
 # ---------------------------------------------------------------- checking data.json itself

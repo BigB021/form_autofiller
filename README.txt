@@ -20,11 +20,27 @@ ON THE DAY (the form just opened)
 BEFORE IT OPENS (the form is still closed)
   1. Start the app early, paste the link, tick "Wait for the form to open,
      then fill it" and press START FILLING.
-  2. The app loads the link every 3-5 seconds. The status line shows the last
-     check. When the questions appear it fills the form at once.
+  2. The app checks the link every 2-3.5 seconds and writes each check in the
+     log ("Check 12: form still closed (quick check) - next check in 2.8 s").
+     While the form is closed, a check is one light request instead of a full
+     page reload (much less traffic to Google, so less risk of a CAPTCHA); every
+     20th check is a full reload, as a safety net. When the form looks open the
+     real page is loaded and filled at once.
   3. Leave the PC on and awake (no sleep mode). STOP cancels the waiting.
   Note: CHECK FORM cannot read a closed form. Check your answers on a test
   form beforehand.
+
+WHEN SOMETHING IS WRONG WITH THE LINK OR THE FORM
+  The app tells you (log + a message window) when:
+  - the link is not a Google Form link, or is the form's EDIT link
+    (it asks before using it);
+  - the form is closed (without "Wait for the form to open" ticked);
+  - the form does not exist or your Google account may not open it;
+  - the form stops being available while it is filled (e.g. its owner closes
+    it): your answers are then NOT sent;
+  - the form cannot be reached many times in a row (internet problem);
+  - Google shows a CAPTCHA ("unusual traffic"): solve it in the browser
+    window, the app waits and then continues by itself.
 
 THE ANSWERS FILE (data.json)
   "profile": your details, written once:

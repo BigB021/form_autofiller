@@ -7,6 +7,7 @@ Start it with start.bat on Windows or start.command on a Mac (run setup.bat / se
 How a question is found and how an option is chosen is decided in matching.py.
 """
 
+import html
 import json
 import os
 import queue
@@ -18,12 +19,14 @@ import threading
 import time
 import tkinter as tk
 import urllib.request
+from urllib.parse import urlparse
 from datetime import datetime
 from tkinter import filedialog, messagebox, scrolledtext
 
 from matching import (FIELD_TYPES, PLACEHOLDER_OPTIONS, TIER_TEXT, TIERS, as_list, check_structure,  # noqa: F401
                       choice_note, clean_title, field_type, find_card, norm, parse_fb, pick_index,
                       is_confirmation, pick_option, prepare_fields, snippet_for, title_claims)
+from matching import is_form_url, link_warning
 from matching import validate as _validate
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -66,6 +69,11 @@ MAX_PAGES = 15
 PICKER_FIRST_SETTLE_S = 2.5
 PICKER_SETTLE_S = 1.5
 PICKER_RETRY_SETTLE_S = 4
+# On a fast connection (the form loaded within FAST_LOAD_S) the pickers after the first one get
+# PICKER_FAST_SETTLE_S instead. The first picker keeps its full wait. If any picker resets, the
+# rest of the run goes back to the normal waits.
+FAST_LOAD_S = 3.0
+PICKER_FAST_SETTLE_S = 1.0
 # Each question card is tagged with data-af-q (see TAG_JS), so the script does not depend on
 # Google's role names (the form changed from role="listitem" to plain containers).
 LISTITEM = '[data-af-q]:visible'  # only the questions of the page being shown
@@ -167,10 +175,52 @@ SECTION_JS = """() => Array.from(document.querySelectorAll('[role="heading"]'))
 TICK_HOLD_MS = 1500     # a tick box must stay ticked this long before it counts as done
 # "Wait for the form to open": the form link is loaded again every WAIT_MIN_S..WAIT_MAX_S seconds
 # (random, so the checks do not look like a robot to Google) until its questions appear.
-WAIT_MIN_S = 3.0
-WAIT_MAX_S = 5.0
+WAIT_MIN_S = 2.0   # tuned for a fast connection (fibre): a check takes under a second there
+WAIT_MAX_S = 3.5
 WAIT_LOAD_S = 4.0           # after loading the link, how long to wait for questions to show up
-WAIT_HEARTBEAT_S = 600      # while waiting, a "still closed" line in the log every 10 minutes
+# Google's "unusual traffic" page (google.com/sorry/...) or a reCAPTCHA: a person must solve it.
+CAPTCHA_RE = re.compile(r"unusual traffic|trafic exceptionnel|trafic inhabituel|not a robot|pas un robot", re.I)
+# A form that does not exist (deleted, wrong link) or that this Google account may not open.
+MISSING_RE = re.compile(r"n.existe pas|does not exist|impossible d.ouvrir le fichier|unable to open the file|"
+                        r"disposer d.une autorisation|you need permission|demander l.acc.s|request access", re.I)
+# Quick check while waiting: instead of reloading the whole form page (about 15 requests to
+# Google), the tab asks for the form's address with one request from inside the browser (same
+# session, same cookies) and reads the answer. The full page is loaded only when that answer
+# looks like an open form, or when the quick check cannot tell. Every FULL_CHECK_EVERY-th check
+# is a full load anyway, as a safety net.
+FULL_CHECK_EVERY = 20
+QUICK_CHECK_JS = """async (url) => {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), 15000);
+    try {
+        const r = await fetch(url, {credentials: 'include', cache: 'no-store', signal: stop.signal});
+        return {ok: true, status: r.status, url: r.url, html: await r.text()};
+    } catch (e) {
+        return {ok: false, error: String(e)};
+    } finally {
+        clearTimeout(timer);
+    }
+}"""
+CAPTCHA_WAIT_S = 30 * 60    # how long to wait for a CAPTCHA to be solved before giving up
+UNREACHABLE_WARN = 10       # while waiting: warn after this many checks in a row that reach nothing
+# What each state of the form link means, for the log and the popups.
+STATE_TEXT = {
+    "closed": "The form is closed: it does not accept responses.",
+    "missing": "This form does not exist, or this Google account may not open it "
+               "(wrong or old link, form deleted, or reserved to other accounts).",
+    "notform": "This link does not open a Google Form.",
+    "captcha": "Google is showing a CAPTCHA (\"unusual traffic\").",
+    "signin": "Google asks you to sign in.",
+    "unknown": "The form link does not show the form (no internet, or Google did not answer).",
+}
+STATE_SHORT = {  # one log line per check while waiting
+    "closed": "form still closed",
+    "missing": "form NOT FOUND (check the link)",
+    "notform": "the link is NOT a form (check the link)",
+    "signin": "waiting for you to sign in",
+    "captcha": "CAPTCHA on screen",
+    "unknown": "form not reachable",
+}
 CLOSED_RE = re.compile(r"n.est plus possible de r.pondre|n.accepte plus de r|no longer accepting|"
                        r"not accepting responses|ne peut plus .tre rempli", re.I)
 NEXT_WAIT_S = 20  # how long to wait for the next page after 'Suivant' (branching pages are slower)
@@ -179,6 +229,11 @@ NEXT_WAIT_S = 20  # how long to wait for the next page after 'Suivant' (branchin
 # ---------------------------------------------------------------- helpers
 def short(err):
     return str(err).strip().splitlines()[0][:220] if str(err).strip() else type(err).__name__
+
+
+class FormUnavailable(RuntimeError):
+    """The link does not show a form that can be filled (closed, missing, not a form, CAPTCHA...).
+    Its message is meant for the person, so it is shown in a popup."""
 
 
 class OptionMissing(RuntimeError):
@@ -238,6 +293,8 @@ class Filler:
         self.option_miss = {}     # (question, section) -> why its value was not on the pages visited
         self.sections_seen = []   # section titles of the pages visited (normalised)
         self.pickers_used = 0     # Google file pickers opened so far (the first one is slower)
+        self.load_s = None        # how long the form took to load (tells a fast connection)
+        self.fast_network = False
         self.final_answers = {}   # question -> what is on the form now (collected from every page)
         self.blocked = False      # the form would not go past a page (a required question is empty)
         self.submitted = False
@@ -283,13 +340,9 @@ class Filler:
                         self._close_browser()
                     return
             else:
-                page.goto(self.url, wait_until="domcontentloaded", timeout=60000)
-
-            if not self._wait_for_form(page):
-                raise RuntimeError(
-                    "The form did not load. Check the form link, or if the browser asks you to sign in, "
-                    "sign in in the browser window and wait."
-                )
+                self._open_form(page)
+            self._wait_for_form(page)
+            self._note_connection()
             self._settle(page)
 
             # Walk every page of the form (so new questions are seen everywhere), then stop.
@@ -300,10 +353,20 @@ class Filler:
                 self.sections_seen.append(norm(section))
                 self.log(f"--- Page {page_no}{f' ({section})' if section else ''}: "
                          f"{len(remaining)} answer(s) still to place ---")
-                remaining, used = self._fill_page(page, remaining)
-                self._scan_page(page, used)
-
-                moved = self._go_next(page)
+                try:
+                    remaining, used = self._fill_page(page, remaining)
+                    self._scan_page(page, used)
+                    moved = self._go_next(page)
+                except Exception as err:
+                    gone = self._gone(page)
+                    if not gone:
+                        raise
+                    self._form_gone(gone, page_no, err)
+                    break
+                gone = self._gone(page)
+                if gone:  # e.g. the owner closed the form while it was being filled
+                    self._form_gone(gone, page_no)
+                    break
                 if moved == "last":
                     break
                 if moved != "moved":
@@ -341,7 +404,11 @@ class Filler:
                 if self._click_button(page, SUBMIT_WORDS):
                     page.wait_for_timeout(3000)
                     body = page.inner_text("body").lower()
-                    if any(w in body for w in ("enregistr", "recorded", "submitted", "soumis")):
+                    gone = self._gone(page)
+                    if gone:  # closed (or a CAPTCHA) just as it was sent
+                        self._form_gone(gone, "the last")
+                        self.problem_lines.append("Your answers were NOT sent.")
+                    elif any(w in body for w in ("enregistr", "recorded", "submitted", "soumis")):
                         self.submitted = True
                         self.log("FORM SENT - confirmation shown.")
                     else:
@@ -355,6 +422,8 @@ class Filler:
                 self.log("NOT submitted (the 'submit' option is off). Check the form, then press Submit yourself.")
 
             self._summary()
+            if "BLOCKED" in self.results and not problems:
+                problems = ["BLOCKED"]  # the form became unavailable when it was sent
             if problems:
                 self.emit("popup", "The form is filled, but these need your attention:\n\n"
                           + "\n".join("- " + line for line in self.problem_lines[:25])
@@ -662,62 +731,233 @@ class Filler:
             waited += 300
         return False
 
-    def _form_state(self, page):
-        """What the loaded link shows: "open" (questions are there), "closed" (Google's 'no longer
-        accepting responses' page), "signin" (Google asks to sign in) or "unknown" (anything else:
-        an error page, no network...). Only "open" starts the filling, so a page we do not
-        recognise can never start it by mistake."""
-        deadline = time.time() + WAIT_LOAD_S
+    def _form_state(self, page, wait_s=None):
+        """What the tab shows: "open" (questions are there), "closed" (Google's 'no longer
+        accepting responses' page), "missing" (no such form / no access), "captcha", "signin",
+        "notform" (a page that is not a Google Form) or "unknown" (anything else: an error page,
+        no network...). Only "open" starts the filling, so a page we do not recognise can never
+        start it by mistake. Waits up to `wait_s` for the page to become one of the known states."""
+        deadline = time.time() + (WAIT_LOAD_S if wait_s is None else wait_s)
         while True:
-            if "accounts.google" in page.url:
+            url = page.url
+            if "accounts.google" in url:
                 return "signin"
+            if "/sorry/" in url:
+                return "captcha"
             try:
                 if self._tag(page) > 0 and page.locator(LISTITEM).count() > 0:
                     return "open"
-                if "closedform" in page.url or CLOSED_RE.search(page.inner_text("body")):
+                text = page.inner_text("body")
+                if CAPTCHA_RE.search(text) or page.locator('iframe[src*="recaptcha"]:visible').count():
+                    return "captcha"
+                if "closedform" in url or CLOSED_RE.search(text):
                     return "closed"
+                if MISSING_RE.search(text):
+                    return "missing"
             except Exception:
                 pass  # the page is still loading
-            if time.time() > deadline:
+            if time.time() >= deadline:
+                if url.startswith("http") and not is_form_url(url):
+                    return "notform"
                 return "unknown"
             page.wait_for_timeout(250)
+
+    def _open_form(self, page):
+        """START without waiting, and CHECK FORM: load the link and make sure it shows the form.
+        Raises FormUnavailable with a clear message if it does not."""
+        state = "unknown"
+        for attempt in range(3):
+            load_start = time.time()
+            why = ""
+            try:
+                page.goto(self.url, wait_until="domcontentloaded", timeout=60000)
+                state = self._form_state(page)
+            except Exception as err:
+                state, why = "unknown", short(err)
+            if state == "open":
+                self.load_s = time.time() - load_start
+                return
+            if state == "signin":
+                if self._wait_for_form(page):  # gives the person 2 minutes to sign in
+                    return
+                raise FormUnavailable("You did not sign in to Google in the browser window. Press START again.")
+            if state == "captcha":
+                self._wait_for_captcha(page)
+                continue  # solved: load the link again
+            if state == "unknown" and attempt < 2:
+                self.log("The form did not load" + (f" ({why})" if why else "") + ", trying again...")
+                continue
+            break
+        message = STATE_TEXT[state]
+        if state == "closed":
+            message += (" If it opens later, tick \"Wait for the form to open, then fill it\" "
+                        "and press START FILLING: it will be filled as soon as it opens.")
+        elif state in ("missing", "notform"):
+            message += " Check the form link."
+        raise FormUnavailable(message)
+
+    def _wait_for_captcha(self, page):
+        """A CAPTCHA is on screen. Only a person can solve it: bring the browser to the front,
+        warn, and wait (without reloading anything) until it is gone. Raises FormUnavailable if
+        it is not solved within CAPTCHA_WAIT_S or STOP is pressed."""
+        self.log("!! CAPTCHA: Google thinks the traffic is unusual. Solve it in the browser window; "
+                 "the app waits and continues by itself.")
+        self.emit("popup", "Google is showing a CAPTCHA (\"unusual traffic\").\n\nSolve it in the browser "
+                           "window. The app waits and continues by itself once it is solved.")
+        try:
+            page.bring_to_front()
+        except Exception:
+            pass
+        started = time.time()
+        while not self.stop.is_set() and time.time() - started < CAPTCHA_WAIT_S:
+            self.status(f"CAPTCHA on screen since {datetime.fromtimestamp(started):%H:%M:%S}: solve it in "
+                        "the browser window. Press STOP to cancel.")
+            page.wait_for_timeout(1000)
+            try:
+                if self._form_state(page, wait_s=0) != "captcha":
+                    self.log("CAPTCHA solved. Continuing.")
+                    return
+            except Exception:
+                continue  # the page is changing (solved): look again
+        raise FormUnavailable("The CAPTCHA was not solved. Solve it in the browser window, then press START again.")
+
+    def _gone(self, page):
+        """While filling: has the form become unavailable? Returns the state ("closed", "missing",
+        "captcha", "signin", "notform") or None if the form is still there."""
+        try:
+            state = self._form_state(page, wait_s=0)
+        except Exception:
+            return None
+        return state if state in ("closed", "missing", "captcha", "signin", "notform") else None
+
+    def _form_gone(self, state, page_no, err=None):
+        """The form became unavailable while it was being filled: report it clearly."""
+        self.blocked = True
+        detail = f"after page {page_no}: {STATE_TEXT[state]}"
+        if state == "closed":
+            detail += " Its owner closed it while it was being filled: your answers were NOT sent."
+        elif state == "captcha":
+            detail += " Solve it in the browser window, then press START again."
+        elif state == "signin":
+            detail += " Sign in in the browser window, then press START again."
+        if err is not None:
+            detail += f" (error: {short(err)})"
+        self.record("BLOCKED", "THE FORM BECAME UNAVAILABLE", detail)
+
+    def _note_connection(self):
+        """Decide from how fast the form loaded whether the file pickers can be used sooner."""
+        if self.load_s is None:
+            return
+        self.fast_network = self.load_s <= FAST_LOAD_S
+        self.log(f"Connection: {'fast' if self.fast_network else 'slow'} (the form loaded in {self.load_s:.1f} s)"
+                 + (", shorter waits for the file pickers." if self.fast_network else ", normal waits."))
+
+    def _quick_url(self, page):
+        """The address the quick check asks for, or None if a quick check is not possible.
+        The request is made from the tab, so it must stay on the tab's own site: a closed form's
+        tab shows docs.google.com/.../closedform, whose form address is .../viewform (this also
+        works when the link is a forms.gle short link, which the tab cannot ask directly)."""
+        url = page.url
+        if not url.startswith("http"):
+            return None
+        if "/closedform" in url:
+            return re.sub(r"/closedform.*$", "/viewform", url)
+        here, target = urlparse(url), urlparse(self.url)
+        if (here.scheme, here.netloc) == (target.scheme, target.netloc):
+            return self.url
+        return None
+
+    def _quick_state(self, page, url):
+        """One request for the form's address, from inside the tab (nothing is reloaded).
+        Returns "open" (the answer is a form: load it for real), "closed", "captcha", "missing",
+        or None when it cannot tell (then a full page load decides)."""
+        try:
+            answer = page.evaluate(QUICK_CHECK_JS, url)
+        except Exception:
+            return None
+        if not answer.get("ok"):
+            return None  # no network, or a redirect to another site (e.g. sign-in): full check
+        final, status, body = answer.get("url") or "", answer.get("status"), answer.get("html") or ""
+        if "FB_PUBLIC_LOAD_DATA_" in body and "/closedform" not in final:
+            return "open"  # an open form always carries its questions in this variable
+        if "/sorry/" in final or status == 429:
+            return "captcha"
+        if "/closedform" in final or CLOSED_RE.search(html.unescape(re.sub(r"<[^>]+>", " ", body))):
+            return "closed"
+        if status == 404:
+            return "missing"
+        return None
 
     def _wait_until_open(self, page):
         """Load the form link again and again (every WAIT_MIN_S..WAIT_MAX_S s) until its questions
         appear. The original link is loaded each time, not page.reload(): a closed form may have
         moved to a '/closedform' address, and reloading that would never show the opened form.
+        Every check is written in the log. A CAPTCHA or a sign-in page is never reloaded: the
+        person must deal with it in the browser first.
         Returns True when the form is open, False if STOP was pressed."""
         started = time.time()
-        last_state, last_heartbeat, checks = None, time.time(), 0
+        last_state, checks, unreachable, warned = None, 0, 0, set()
+        quick_url, quick_said = None, False
         while not self.stop.is_set():
             why = ""
-            if "accounts.google" in page.url:
+            current = self._form_state(page, wait_s=0) if checks else "unknown"
+            if current == "captcha":
+                self._wait_for_captcha(page)  # raises if it is not solved
+                continue  # solved: check the link again straight away
+            quick = False
+            if current == "signin":
                 state = "signin"  # do not reload the sign-in page: the person is signing in
             else:
-                try:
-                    page.goto(self.url, wait_until="domcontentloaded", timeout=30000)
-                    state = self._form_state(page)
-                except Exception as err:
-                    state, why = "unknown", short(err)
+                state = None
+                if quick_url and checks % FULL_CHECK_EVERY:
+                    state = self._quick_state(page, quick_url)
+                    quick = state in ("closed", "missing")
+                    if state == "open":
+                        self.log("Quick check: the form looks open - loading it.")
+                if not quick:  # first check, safety-net check, form looks open, or cannot tell
+                    try:
+                        load_start = time.time()
+                        page.goto(self.url, wait_until="domcontentloaded", timeout=30000)
+                        state = self._form_state(page)
+                        self.load_s = time.time() - load_start
+                    except Exception as err:
+                        state, why = "unknown", short(err)
+                    quick_url = self._quick_url(page)
+                    if quick_url and state == "closed" and not quick_said:
+                        quick_said = True
+                        self.log("While the form is closed, each check is one light request instead of a "
+                                 "full page reload (less traffic, less risk of a CAPTCHA).")
             checks += 1
             if state == "open":
                 waited = time.time() - started
-                self.log(f"THE FORM IS OPEN (after {checks} check(s), {waited / 60:.1f} min of waiting). Filling now.")
+                self.log(f"THE FORM IS OPEN (check {checks}, after {waited / 60:.1f} min of waiting). Filling now.")
                 return True
-            if state != last_state:
+            if state == "captcha":
+                continue  # handled at the top of the loop, without reloading
+            if state != last_state:  # a fuller explanation when the situation changes
                 self.log({
-                    "closed": "The form is closed (not accepting responses). Checking every "
-                              f"{WAIT_MIN_S:g}-{WAIT_MAX_S:g} s; it will be filled as soon as it opens.",
-                    "signin": "Google asks you to sign in. Sign in in the browser window; waiting continues.",
-                    "unknown": "The form link does not show the form yet" + (f" ({why})" if why else "")
-                               + ". Still checking.",
+                    "closed": STATE_TEXT["closed"] + f" Checking every {WAIT_MIN_S:g}-{WAIT_MAX_S:g} s; "
+                              "it will be filled as soon as it opens.",
+                    "signin": STATE_TEXT["signin"] + " Sign in in the browser window; waiting continues.",
+                    "missing": "!! " + STATE_TEXT["missing"] + " Still checking, but check the link.",
+                    "notform": "!! " + STATE_TEXT["notform"] + " Still checking, but check the link.",
+                    "unknown": STATE_TEXT["unknown"] + (f" ({why})" if why else "") + " Still checking.",
                 }[state])
                 last_state = state
-            if time.time() - last_heartbeat >= WAIT_HEARTBEAT_S:
-                self.log(f"Still waiting: {checks} check(s) so far, form {state}.")
-                last_heartbeat = time.time()
+            if state in ("missing", "notform") and state not in warned:
+                warned.add(state)
+                self.emit("popup", STATE_TEXT[state] + "\n\nCheck the form link. The app keeps checking it "
+                                   "in case the form appears, but it is probably the wrong link.")
+            unreachable = unreachable + 1 if state == "unknown" else 0
+            if unreachable == UNREACHABLE_WARN:
+                self.log(f"!! The form could not be reached {UNREACHABLE_WARN} times in a row. "
+                         "Check the internet connection.")
+                self.emit("popup", f"The form could not be reached {UNREACHABLE_WARN} times in a row.\n\n"
+                                   "Check the internet connection. The app keeps trying.")
             pause = random.uniform(WAIT_MIN_S, WAIT_MAX_S)
-            self.status(f"Waiting for the form to open - {state} at {datetime.now():%H:%M:%S} "
+            how = "quick check" if quick else "full page load"
+            self.log(f"Check {checks}: {STATE_SHORT[state]} ({how}) - next check in {pause:.1f} s")
+            self.status(f"Waiting for the form to open - {STATE_SHORT[state]} at {datetime.now():%H:%M:%S} "
                         f"(check {checks}), next check in {pause:.0f} s. Press STOP to cancel.")
             end = time.time() + pause
             while time.time() < end and not self.stop.is_set():
@@ -782,17 +1022,18 @@ class Filler:
                 if not self._set_picker_file(page, path):
                     raise RuntimeError("the file picker did not accept the file")
             retried = False
-            for tick in range(240):  # up to 2 minutes for the upload
+            for tick in range(480):  # up to 2 minutes for the upload (checked every 250 ms)
                 if any(self._same_file(a, name) for a in self._attached(container)):
                     return name
                 # the picker went back to 'Parcourir' without attaching: it was used too early.
                 # Nothing is attached, so trying once more (more slowly) cannot add a duplicate.
-                if used_picker and not retried and tick >= 6 and self._picker_reset(page):
+                if used_picker and not retried and tick >= 12 and self._picker_reset(page):  # after 3 s
                     retried = True
+                    self.fast_network = False  # the next pickers get the normal waits again
                     self.log(f"      the file picker reset; trying {name} again more slowly")
                     if not self._set_picker_file(page, path, settle=PICKER_RETRY_SETTLE_S):
                         raise RuntimeError("the file picker did not accept the file")
-                page.wait_for_timeout(500)
+                page.wait_for_timeout(250)  # check for the attached file again (fast, it is only a look)
             raise RuntimeError(f"the upload of {name} was not confirmed on the form")
         finally:
             self._close_picker(page)
@@ -854,7 +1095,10 @@ class Filler:
         picker's hidden input starts the upload but then the picker resets, so that is only a
         last resort when no 'Parcourir' button shows up."""
         if settle is None:
-            settle = PICKER_SETTLE_S if self.pickers_used else PICKER_FIRST_SETTLE_S
+            if not self.pickers_used:
+                settle = PICKER_FIRST_SETTLE_S
+            else:
+                settle = PICKER_FAST_SETTLE_S if self.fast_network else PICKER_SETTLE_S
         self.pickers_used += 1
         deadline = time.time() + 40
         last_resort_after = time.time() + 25
@@ -890,17 +1134,26 @@ class Filler:
         return False
 
     def _confirm_picker(self, page):
-        """If the picker shows a confirm button after the file is chosen, press it."""
-        page.wait_for_timeout(800)
-        for frame in list(page.frames):
+        """If the picker shows a confirm button after the file is chosen, press it.
+        Looks for up to 0.8 s, but stops as soon as the picker has closed by itself (the usual
+        case: then there is nothing to confirm)."""
+        picker = page.locator('iframe[src*="picker"]')
+        for _ in range(8):
+            page.wait_for_timeout(100)
+            for frame in list(page.frames):
+                try:
+                    button = frame.get_by_role("button", name=re.compile(
+                        r"^(Sélectionner|Insérer|Select|Insert|Terminé|Done)$", re.I))
+                    if button.count() > 0 and button.first.is_visible():
+                        button.first.click()
+                        return
+                except Exception:
+                    continue
             try:
-                button = frame.get_by_role("button", name=re.compile(
-                    r"^(Sélectionner|Insérer|Select|Insert|Terminé|Done)$", re.I))
-                if button.count() > 0 and button.first.is_visible():
-                    button.first.click()
-                    return
+                if picker.count() == 0 or not picker.first.is_visible():
+                    return  # closed by itself
             except Exception:
-                continue
+                return
 
     def _handle_file(self, page, container, question, ftype, value, title):
         """Upload a document. Never retried: a second try could upload the same file twice."""
@@ -1066,13 +1319,14 @@ class Filler:
         box = container.locator('[role="listbox"]').first
         box.wait_for(state="visible", timeout=8000)
         box.click()  # a dropdown always has to be opened by a click
-        page.wait_for_timeout(300)  # the menu opens with an animation: let it finish
-        if box.get_attribute("aria-expanded") == "false":  # the click did not open it: try once more
-            box.click()
-            page.wait_for_timeout(300)
         # only the options of THIS dropdown (each dropdown keeps its own list inside itself)
         options = box.locator('[role="option"]:visible')
-        options.first.wait_for(state="visible", timeout=8000)
+        try:
+            # returns as soon as the menu is open (the old fixed 300 ms wait was usually longer than needed)
+            options.first.wait_for(state="visible", timeout=1500)
+        except Exception:  # the click did not open it: try once more
+            box.click()
+            options.first.wait_for(state="visible", timeout=8000)
         labels = options.evaluate_all(LABEL_JS)
         real = [i for i, label in enumerate(labels) if norm(label) not in PLACEHOLDER_OPTIONS]
         index, how, used, ambiguous = pick_option([labels[i] for i in real], value, self.aliases)
@@ -1087,7 +1341,12 @@ class Filler:
             option.click()
         else:
             option.evaluate("el => el.click()")
-        page.wait_for_timeout(150)
+        # wait until the dropdown shows the chosen option (up to 1.5 s), then verify it below
+        for _ in range(15):
+            current = box.evaluate(SELECTED_JS)
+            if current is not None and norm(current) == norm(labels[index]):
+                break
+            page.wait_for_timeout(100)
         # check the option the dropdown really has selected (its text contains every option)
         selected = box.evaluate(SELECTED_JS)
         if selected is not None:
@@ -1145,9 +1404,13 @@ class FormChecker(Filler):
             try:
                 self.status("Reading the form (nothing is filled)...")
                 self.log(f"Checking: {self.url}")
-                page.goto(self.url, wait_until="domcontentloaded", timeout=60000)
-                if not self._wait_for_form(page):
-                    raise RuntimeError("The form did not load. Check the link, or sign in in the browser window.")
+                try:
+                    self._open_form(page)
+                except FormUnavailable as err:
+                    if str(err).startswith(STATE_TEXT["closed"]):
+                        raise FormUnavailable(STATE_TEXT["closed"] + " CHECK FORM can only read an open form.") \
+                            from None
+                    raise
                 pages, note = self._read_structure(page)
                 if note:
                     self.log(note)
@@ -1378,6 +1641,9 @@ class App:
         if not url.startswith("http"):
             messagebox.showerror("Form link", "Paste the form link (it must start with https://).")
             return None
+        warning = link_warning(url)
+        if warning and not messagebox.askyesno("Form link", warning + "\n\nUse this link anyway?"):
+            return None
         return data, url
 
     def start(self):
@@ -1413,6 +1679,10 @@ class App:
     def _work(self, runner, data, url, submit, options):
         try:
             runner(data, url, submit, lambda kind, text: self.queue.put((kind, text)), self.stop, **options).run()
+        except FormUnavailable as err:
+            self.queue.put(("log", f"STOPPED: {err}"))
+            self.queue.put(("status", "Stopped: the form cannot be filled. See the message."))
+            self.queue.put(("popup", str(err)))
         except Exception as err:
             self.queue.put(("log", f"STOPPED WITH AN ERROR: {short(err)}"))
             self.queue.put(("status", "Something went wrong. See the log above."))
