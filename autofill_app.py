@@ -25,7 +25,8 @@ from tkinter import filedialog, messagebox, scrolledtext
 
 from matching import (FIELD_TYPES, PLACEHOLDER_OPTIONS, TIER_TEXT, TIERS, as_list, check_structure,  # noqa: F401
                       choice_note, clean_title, field_type, find_card, norm, parse_fb, pick_index,
-                      is_confirmation, pick_option, prepare_fields, snippet_for, title_claims)
+                      is_confirmation, pick_option, prepare_fields, repeat_again, snippet_for,
+                      title_claims)
 from matching import is_form_url, link_warning
 from matching import validate as _validate
 
@@ -301,6 +302,7 @@ class Filler:
         self.proc = None          # the browser process we started
         self.all_fields = []
         self.ticked_titles = []   # tick boxes answered on the page being filled
+        self.filled_once = set()  # ids of "repeat" answers already used on a page
 
     # --- reporting
     def log(self, text):
@@ -354,7 +356,10 @@ class Filler:
                 self.log(f"--- Page {page_no}{f' ({section})' if section else ''}: "
                          f"{len(remaining)} answer(s) still to place ---")
                 try:
+                    before = list(remaining)
                     remaining, used = self._fill_page(page, remaining)
+                    # "repeat" answers stay available for a later page asking the same thing
+                    remaining += repeat_again(before, remaining, self.filled_once)
                     self._scan_page(page, used)
                     moved = self._go_next(page)
                 except Exception as err:
@@ -383,6 +388,8 @@ class Filler:
                 if key in self.option_miss:
                     self.record("NOT FOUND", question, self.option_miss[key] +
                                 " (this answer is not among the options of any page visited)")
+                elif id(field) in self.filled_once:
+                    continue  # a "repeat" answer already used on a page: nothing more to report
                 elif field.get("optional"):
                     self.record("SKIPPED", question, "optional, not on this form")
                 elif section and not self.blocked and not any(section in s for s in self.sections_seen):
@@ -966,11 +973,15 @@ class Filler:
 
     def _signature(self, page):
         # Titles, options and the full text of each question (dropdown options are hidden
-        # until opened, but they are in the text). Two pages can share question titles.
+        # until opened, but they are in the text), plus the page's section title and the answers
+        # shown: two pages can ask exactly the same questions (e.g. the destinations for SCOPE,
+        # then for SCORE), and a Google dropdown's text does not change when an option is chosen.
         self._tag(page)
         snapshot = page.locator(LISTITEM).evaluate_all(SNAPSHOT_JS)
         texts = page.locator(LISTITEM).evaluate_all(TEXT_JS)
-        return json.dumps([snapshot, texts], sort_keys=True, ensure_ascii=False)
+        answers = page.locator(LISTITEM).evaluate_all(FINAL_JS)
+        section = page.evaluate(SECTION_JS)
+        return json.dumps([section, snapshot, texts, answers], sort_keys=True, ensure_ascii=False)
 
     def _find_question(self, page, question):
         self._tag(page)
@@ -1193,12 +1204,35 @@ class Filler:
             raise RuntimeError("the text did not stay in the box")
 
     def _tick_box(self, box):
-        """Tick a checkbox that is not ticked. Raises if it will not tick."""
-        box.evaluate("el => el.click()")
-        if box.get_attribute("aria-checked") != "true":
-            box.click(force=True)
-        if box.get_attribute("aria-checked") != "true":
-            raise RuntimeError("could not tick the box")
+        """Tick a checkbox that is not ticked. Raises if it will not tick.
+        A box can show its tick a moment after the click. Clicking again straight away would
+        untick it, so after each kind of click wait (up to 1 s) to see if it worked before trying
+        the next: a script click, a real mouse click, then a click on its text."""
+        def ticked_within(seconds):
+            end = time.time() + seconds
+            while True:
+                if box.get_attribute("aria-checked") == "true":
+                    return True
+                if time.time() > end:
+                    return False
+                time.sleep(0.05)
+
+        attempts = (
+            lambda: box.evaluate("el => el.click()"),
+            lambda: (box.scroll_into_view_if_needed(), box.click(force=True)),
+            # the box's text (Google wraps the box and its text in one clickable label)
+            lambda: box.evaluate("el => (el.closest('label') || el.parentElement).click()"),
+        )
+        for attempt in attempts:
+            if box.get_attribute("aria-checked") == "true":
+                return
+            try:
+                attempt()
+            except Exception:
+                continue
+            if ticked_within(1.0):
+                return
+        raise RuntimeError("could not tick the box")
 
     def _do_tick(self, page, container):
         """Tick EVERY box of the question ('Enregistrer mon adresse e-mail', or 'Je certifie sur
@@ -1319,14 +1353,18 @@ class Filler:
         box = container.locator('[role="listbox"]').first
         box.wait_for(state="visible", timeout=8000)
         box.click()  # a dropdown always has to be opened by a click
+        # Wait for the menu to be really open. A closed Google dropdown already shows one option
+        # (its placeholder "Sélectionner", or the chosen one), so "an option is visible" is not
+        # enough: wait until several are visible and their number has stopped growing.
+        if not self._menu_open(page, box, 1.5):
+            if box.get_attribute("aria-expanded") != "true":  # the click did not open it: once more
+                box.click()
+            if not self._menu_open(page, box, 8) and not (
+                    box.get_attribute("aria-expanded") == "true"
+                    and box.locator('[role="option"]:visible').count() > 0):  # open with one option only
+                raise RuntimeError("the dropdown did not open")
         # only the options of THIS dropdown (each dropdown keeps its own list inside itself)
         options = box.locator('[role="option"]:visible')
-        try:
-            # returns as soon as the menu is open (the old fixed 300 ms wait was usually longer than needed)
-            options.first.wait_for(state="visible", timeout=1500)
-        except Exception:  # the click did not open it: try once more
-            box.click()
-            options.first.wait_for(state="visible", timeout=8000)
         labels = options.evaluate_all(LABEL_JS)
         real = [i for i, label in enumerate(labels) if norm(label) not in PLACEHOLDER_OPTIONS]
         index, how, used, ambiguous = pick_option([labels[i] for i in real], value, self.aliases)
@@ -1355,6 +1393,24 @@ class Filler:
         elif norm(labels[index]) not in norm(box.inner_text()):
             raise RuntimeError("the dropdown did not change")
         return choice_note(labels[index], how, used)
+
+    @staticmethod
+    def _menu_open(page, box, seconds):
+        """True once the dropdown shows more than one option and that number holds for 100 ms."""
+        options = box.locator('[role="option"]:visible')
+        deadline = time.time() + seconds
+        last, steady = -1, 0
+        while time.time() < deadline:
+            n = options.count()
+            if n > 1 and n == last:
+                steady += 1
+                if steady >= 2:
+                    return True
+            else:
+                steady = 0
+            last = n
+            page.wait_for_timeout(50)
+        return False
 
     def _close_dropdown(self, page, box):
         """Make sure an open drop-down menu is closed, so it does not cover the next question."""

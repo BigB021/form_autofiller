@@ -1,336 +1,126 @@
 {
-  "form_url": "https://docs.google.com/forms/d/e/1FAIpQLSeHxVM37n9BYCpbdSGiWOihN9IpXtajX3cj0PneTCfWtJu6tg/viewform?usp=header",
-  "submit": false,
-  "typing_delay_ms": 0,
-  "pause_ms": 0,
   "profile": {
     "last_name": "YOUR LAST NAME",
     "first_name": "YOUR FIRST NAME",
     "phone": "0600000000",
-    "email": "email@gmail.com"
+    "email": "email@gmail.com",
+
+    "committee": ["Marrakech - AEMM", "Marrakech", "AEM-M", "AEMM"],
+    "faculty": ["FMPM", "Faculté de Médecine et de Pharmacie de Marrakech"],
+    "year": ["6","6e", "6e année", "6ème année","Sixième 6ème année"],
+
+    "first_session": "SCOPE et SCORE",
+    "programme": "SCOPE",
+
+    "choice_1": "Poland",
+    "choice_2": "CZ",
+    "choice_3": "CZ",
+    "choice_4": "SE",
+    "choice_5": ["NO", "CZ", "SE"]
   },
+
+  "form_url": "https://docs.google.com/forms/d/e/1FAIpQLScHBPIjrPFFPhqvBOgUjsYuy2uxjPheybJbyR9OwRxLrlF0_w/viewform",
+  "submit": false,
+  "typing_delay_ms": 0,
+  "pause_ms": 0,
+
   "option_aliases": {
-    "CZ": [
-      "Czechia",
-      "Czech Republic",
-      "Tchéquie",
-      "République tchèque",
-      "Tchéque"
-    ],
-    "Poland": [
-      "Pologne"
-    ],
-    "Romania": [
-      "Roumanie"
-    ],
-    "SE": [
-      "Sweden",
-      "Suède"
-    ],
-    "NO": [
-      "Norway",
-      "Norvège"
-    ],
-    "DE": [
-      "Germany",
-      "Allemagne"
-    ]
+    "CZ": ["Czechia", "Czech Republic", "Tchéquie", "République tchèque", "Tchéque"],
+    "Poland": ["Pologne"],
+    "Romania": ["Roumanie"],
+    "SE": ["Sweden", "Suède"],
+    "NO": ["Norway", "Norvège"],
+    "DE": ["Germany", "Allemagne"],
+    "Spain": ["Espagne"],
+    "Italy": ["Italie"],
+    "Hungary": ["Hongrie"],
+    "Croatia": ["Croatie"],
+    "Greece": ["Grèce"],
+    "Lithuania": ["Lituanie"],
+    "Serbia": ["Serbie"],
+    "Turkey": ["Turquie"],
+    "Tunisia": ["Tunisie"],
+    "Austria": ["Autriche"],
+    "Denmark": ["Danemark"],
+    "Egypt": ["Égypte"],
+    "Mexico": ["Mexique"],
+    "Brazil": ["Brésil"]
   },
+
   "fields": [
-    {
-      "question": "E-mail",
-      "type": "tick",
-      "optional": true
-    },
-    {
-      "question": "Nom",
-      "aliases": [
-        "Nom de famille"
-      ],
-      "type": "text",
-      "value": "{last_name}",
-      "optional": true
-    },
-    {
-      "question": "Prénom",
-      "type": "text",
-      "value": "{first_name}",
-      "optional": true
-    },
-    {
-      "question": "Nom complet",
-      "aliases": [
-        "Nom et prénom",
-        "Prénom et nom",
-        "Nom & prénom",
-        "Nom et prénoms"
-      ],
-      "type": "text",
-      "value": "{first_name} {last_name}",
-      "optional": true
-    },
-    {
-      "question": "Numéro de téléphone",
-      "aliases": [
-        "Téléphone",
-        "Numéro de portable",
-        "N° de téléphone",
-        "Numéro WhatsApp"
-      ],
-      "type": "text",
-      "value": "{phone}"
-    },
-    {
-      "question": "Adresse email",
-      "aliases": [
-        "Adresse e-mail",
-        "Adresse mail",
-        "E-mail",
-        "Email",
-        "Courriel"
-      ],
-      "type": "text",
-      "value": "{email}"
-    },
-    {
-      "question": "E-mail",
-      "type": "text",
-      "value": "{email}",
-      "optional": true
-    },
-    {
-      "question": "Comité locale (ville)",
-      "aliases": [
-        "Comité local",
-        "Comité local (ville)",
-        "Comité",
-        "Ville"
-      ],
-      "type": "choice",
-      "value": [
-        "Marrakech - AEMM",
-        "Marrakech",
-        "AEM-M",
-        "AEMM"
-      ]
-    },
-    {
-      "question": "Faculté",
-      "aliases": [
-        "Faculté de médecine",
-        "Établissement",
-        "Université"
-      ],
-      "type": "choice",
-      "value": [
-        "FMPM"
-      ]
-    },
-    {
-      "question": "Année d'étude",
-      "aliases": [
-        "Année d'étude 25/26",
-        "Année d'études",
-        "Niveau d'études",
-        "Niveau d'étude"
-      ],
-      "type": "choice",
-      "value": [
-        "6",
-        "sixième année",
-        "6ème année"
-      ]
-    },
-    {
-      "question": "Type de programme(s) auquel(s) vous souhaitez participer",
-      "aliases": [
-        "Type d'échange auquel vous souhaitez participer",
-        "Type d'échange",
-        "Type de programme",
-        "Programme"
-      ],
-      "type": "choice",
-      "value": "SCOPE"
-    },
-    {
-      "question": "Quel est votre pays de 1er choix ?",
-      "aliases": [
-        "Votre premier choix",
-        "Premier choix"
-      ],
-      "section": "SCOPE",
-      "type": "dropdown",
-      "value": "Poland"
-    },
-    {
-      "question": "Quel est votre pays de 2eme choix ?",
-      "aliases": [
-        "Votre deuxième choix",
-        "Deuxième choix"
-      ],
-      "section": "SCOPE",
-      "type": "dropdown",
-      "value": "CZ"
-    },
-    {
-      "question": "Quel est votre pays de 3eme choix ?",
-      "aliases": [
-        "Votre troisième choix",
-        "Troisième choix"
-      ],
-      "section": "SCOPE",
-      "type": "dropdown",
-      "value": "CZ"
-    },
-    {
-      "question": "Quel est votre pays de 4eme choix ?",
-      "aliases": [
-        "Votre quatrième choix",
-        "Quatrième choix"
-      ],
-      "section": "SCOPE",
-      "type": "dropdown",
-      "value": "SE",
-      "optional": true
-    },
-    {
-      "question": "Quel est votre pays de 5eme choix ?",
-      "aliases": [
-        "Votre cinquième choix",
-        "Cinquième choix"
-      ],
-      "section": "SCOPE",
-      "type": "dropdown",
-      "value": [
-        "NO",
-        "CZ",
-        "SE"
-      ],
-      "optional": true
-    },
-    {
-      "question": "Quel est votre pays de 1er choix ?",
-      "aliases": [
-        "Votre premier choix",
-        "Premier choix"
-      ],
-      "section": "SCORE",
-      "type": "dropdown",
-      "value": "Poland"
-    },
-    {
-      "question": "Quel est votre pays de 2eme choix ?",
-      "aliases": [
-        "Votre deuxième choix",
-        "Deuxième choix"
-      ],
-      "section": "SCORE",
-      "type": "dropdown",
-      "value": "CZ"
-    },
-    {
-      "question": "Quel est votre pays de 3eme choix ?",
-      "aliases": [
-        "Votre troisième choix",
-        "Troisième choix"
-      ],
-      "section": "SCORE",
-      "type": "dropdown",
-      "value": "CZ"
-    },
-    {
-      "question": "Quel est votre pays de 4eme choix ?",
-      "aliases": [
-        "Votre quatrième choix",
-        "Quatrième choix"
-      ],
-      "section": "SCORE",
-      "type": "dropdown",
-      "value": "SE",
-      "optional": true
-    },
-    {
-      "question": "Quel est votre pays de 5eme choix ?",
-      "aliases": [
-        "Votre cinquième choix",
-        "Cinquième choix"
-      ],
-      "section": "SCORE",
-      "type": "dropdown",
-      "value": [
-        "NE",
-        "CZ",
-        "SE"
-      ],
-      "optional": true
-    },
-    {
-      "question": "Certificat de scolarité / Carte étudiant",
-      "type": "file",
-      "keywords": [
-        "scolarit"
-      ],
-      "value": "C:/Users/Youssef/Downloads/Lettre_Motivation.pdf",
-      "optional": true
-    },
-    {
-      "question": "Charte des échanges signée avec la mention \"Lu et approuvé\"",
-      "type": "file",
-      "keywords": [
-        "charte"
-      ],
-      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst2.pdf",
-      "optional": true
-    },
-    {
-      "question": "Attestation sur l'honneur signée avec la mention \"Lu et approuvé\"",
-      "type": "file",
-      "keywords": [
-        "attestation",
-        "honneur"
-      ],
-      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst3.pdf",
-      "optional": true
-    },
-    {
-      "question": "Carte d'identité nationale (CIN)",
-      "aliases": [
-        "CIN",
-        "Carte d'identité nationale",
-        "Carte nationale d'identité",
-        "Carte d'identité",
-        "Copie de la CIN"
-      ],
-      "type": "file",
-      "keywords": [
-        "identit"
-      ],
-      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst.pdf",
-      "optional": true
-    },
-    {
-      "question": "Certificat de langue anglaise",
-      "aliases": [
-        "Certificat d'anglais",
-        "Certificat de langue",
-        "English certificate",
-        "EF SET"
-      ],
-      "type": "file",
-      "keywords": [
-        "anglais"
-      ],
-      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst5.pdf",
-      "optional": true
-    },
-    {
-      "question": "Je certifie sur l'honneur",
-      "aliases": [
-        "Je certifie",
-        "Je certifie sur l'honneur que"
-      ],
-      "type": "tick",
-      "optional": true
-    }
+    { "question": "E-mail", "type": "tick", "optional": true },
+
+    { "question": "Nom", "aliases": ["Nom de famille"],
+      "type": "text", "value": "{last_name}", "optional": true },
+    { "question": "Prénom",
+      "type": "text", "value": "{first_name}", "optional": true },
+    { "question": "Nom complet", "aliases": ["Nom et prénom", "Prénom et nom", "Nom & prénom", "Nom et prénoms"],
+      "type": "text", "value": "{first_name} {last_name}", "optional": true },
+    { "question": "Numéro de téléphone", "aliases": ["Téléphone", "Numéro de portable", "N° de téléphone", "Numéro WhatsApp", "phone"],
+      "type": "text", "value": "{phone}" },
+    { "question": "Adresse email", "aliases": ["Adresse e-mail", "Adresse mail", "E-mail", "Email", "Courriel", "Gmail", "mail"],
+      "type": "text", "value": "{email}" },
+    { "question": "E-mail", "type": "text", "value": "{email}", "optional": true },
+
+    { "question": "Comité local (ville)", "aliases": ["Comité locale (ville)", "Comité local", "Comité locale", "Ville"],
+      "type": "choice", "value": "{committee}" },
+    { "question": "Faculté", "aliases": ["Faculté de médecine", "Établissement", "Université"],
+      "type": "choice", "value": "{faculty}" },
+    { "question": "Année d'étude", "aliases": ["Année d'études", "Niveau d'études", "Niveau d'étude"],
+      "type": "choice", "value": "{year}" },
+
+    { "question": "À quel(s) comité(s) aviez-vous candidaté lors de la première session ?",
+      "aliases": ["Comité(s) de la première session", "Candidature lors de la première session",
+                  "Comité choisi lors de la première session"],
+      "type": "choice", "value": "{first_session}", "optional": true },
+    { "question": "Type de programme(s) auquel(s) vous souhaitez participer",
+      "aliases": ["Type d'échange auquel vous souhaitez participer", "Type d'échange", "Type de programme", "Programme",
+                  "Quel comité choisissez-vous pour cette session ?", "Choix du comité", "Comité choisi pour cette session"],
+      "type": "choice", "value": "{programme}" },
+
+    { "question": "Quel est votre pays de 1er choix ?",
+      "aliases": ["1er choix", "Premier choix", "Votre premier choix", "1er choix de NMO", "Pays de 1er choix",
+                  "1ère destination", "1st choice", "First choice",
+                  "SCOPE — 1er choix de NMO", "SCORE — 1er choix de NMO"],
+      "type": "dropdown", "value": "{choice_1}", "repeat": true },
+    { "question": "Quel est votre pays de 2e choix ?",
+      "aliases": ["2e choix", "Deuxième choix", "Votre deuxième choix", "2e choix de NMO", "Pays de 2e choix",
+                  "2e destination", "2nd choice", "Second choice",
+                  "SCOPE — 2e choix de NMO", "SCORE — 2e choix de NMO"],
+      "type": "dropdown", "value": "{choice_2}", "repeat": true },
+    { "question": "Quel est votre pays de 3e choix ?",
+      "aliases": ["3e choix", "Troisième choix", "Votre troisième choix", "3e choix de NMO", "Pays de 3e choix",
+                  "3e destination", "3rd choice", "Third choice",
+                  "SCOPE — 3e choix de NMO", "SCORE — 3e choix de NMO"],
+      "type": "dropdown", "value": "{choice_3}", "repeat": true },
+    { "question": "Quel est votre pays de 4e choix ?",
+      "aliases": ["4e choix", "Quatrième choix", "Votre quatrième choix", "4e choix de NMO", "Pays de 4e choix",
+                  "4e destination", "4th choice", "Fourth choice",
+                  "SCOPE — 4e choix de NMO", "SCORE — 4e choix de NMO"],
+      "type": "dropdown", "value": "{choice_4}", "repeat": true, "optional": true },
+    { "question": "Quel est votre pays de 5e choix ?",
+      "aliases": ["5e choix", "Cinquième choix", "Votre cinquième choix", "5e choix de NMO", "Pays de 5e choix",
+                  "5e destination", "5th choice", "Fifth choice",
+                  "SCOPE — 5e choix de NMO", "SCORE — 5e choix de NMO"],
+      "type": "dropdown", "value": "{choice_5}", "repeat": true, "optional": true },
+
+    { "question": "Certificat de scolarité / Carte étudiant", "type": "file", "keywords": ["scolarit"],
+      "value": "C:/Users/Youssef/Downloads/Lettre_Motivation.pdf", "optional": true },
+    { "question": "Charte des échanges signée avec la mention \"Lu et approuvé\"", "type": "file", "keywords": ["charte"],
+      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst2.pdf", "optional": true },
+    { "question": "Attestation sur l'honneur signée avec la mention \"Lu et approuvé\"", "type": "file",
+      "keywords": ["attestation", "honneur"],
+      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst3.pdf", "optional": true },
+    { "question": "Carte d'identité nationale (CIN)",
+      "aliases": ["CIN", "Carte d'identité nationale", "Carte nationale d'identité", "Carte d'identité", "Copie de la CIN"],
+      "type": "file", "keywords": ["identit"],
+      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst.pdf", "optional": true },
+    { "question": "Certificat de langue anglaise",
+      "aliases": ["Certificat d'anglais", "Certificat de langue", "English certificate", "EF SET"],
+      "type": "file", "keywords": ["anglais"],
+      "value": "C:/Users/Youssef/Desktop/formulaire/autofill/pdfs/tst5.pdf", "optional": true },
+
+    { "question": "Je certifie sur l'honneur", "aliases": ["Je certifie", "Je certifie sur l'honneur que"],
+      "type": "tick", "optional": true }
   ]
 }
