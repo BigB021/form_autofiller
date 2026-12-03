@@ -137,22 +137,49 @@ def placeholders(value):
 
 
 def render(value, profile):
-    """'{first_name} {last_name}' -> 'Youssef ...' using the "profile" section of data.json."""
+    """'{first_name} {last_name}' -> 'Youssef ...' using the "profile" section of data.json.
+    A profile answer can be a list of acceptable answers ("committee": ["Marrakech - AEMM", "AEMM"]):
+    a value that is just "{committee}" becomes that list; inside a longer text its first item is used."""
     if isinstance(value, list):
-        return [render(v, profile) for v in value]
+        out = []
+        for v in value:
+            r = render(v, profile)
+            out.extend(r if isinstance(r, list) else [r])
+        return out
     if not isinstance(value, str):
         return value
-    return _PLACEHOLDER.sub(lambda m: str(profile[m.group(1)]) if m.group(1) in profile else m.group(0), value)
+    whole = _PLACEHOLDER.fullmatch(value.strip())
+    if whole and isinstance(profile.get(whole.group(1)), list):
+        return [str(x) for x in profile[whole.group(1)]]
+
+    def one(m):
+        if m.group(1) not in profile:
+            return m.group(0)
+        v = profile[m.group(1)]
+        if isinstance(v, list):
+            return str(v[0]) if v else ""
+        return str(v)
+    return _PLACEHOLDER.sub(one, value)
+
+
+def is_empty(value):
+    return value is None or (isinstance(value, str) and not value.strip()) or \
+        (isinstance(value, list) and not any(str(v).strip() for v in value))
 
 
 def prepare_fields(data):
-    """The fields of data.json with {placeholders} replaced by the profile values."""
+    """The fields of data.json with {placeholders} replaced by the profile values.
+    An "optional" entry whose answer is left empty (e.g. "choice_5": "") is left out."""
     profile = data.get("profile") or {}
     out = []
     for field in data.get("fields") or []:
         copy = dict(field)
         if "value" in copy:
             copy["value"] = render(copy["value"], profile)
+            if isinstance(copy["value"], list):
+                copy["value"] = [v for v in copy["value"] if not is_empty(v)]
+        if copy.get("optional") and field_type(copy) not in ("tick", "file") and is_empty(copy.get("value")):
+            continue
         out.append(copy)
     return out
 
@@ -444,6 +471,16 @@ def snippet_for(card):
     return json.dumps(snippet, ensure_ascii=False)
 
 
+def repeat_again(before, pending, filled_once):
+    """The "repeat" entries answered on this page (in `before`, no longer in `pending`): they are
+    offered again on the next pages, e.g. the same destinations asked once for SCOPE and once for
+    SCORE. Their ids are added to `filled_once`, so they are not reported as missing at the end."""
+    left = {id(f) for f in pending}
+    again = [f for f in before if f.get("repeat") and id(f) not in left]
+    filled_once.update(id(f) for f in again)
+    return again
+
+
 def check_structure(pages, fields, aliases=None, auto_tick=True):
     """Dry run of the filling over every page. Nothing is clicked.
     Returns a list of (status, text):
@@ -461,9 +498,11 @@ def check_structure(pages, fields, aliases=None, auto_tick=True):
     misses = {}
     answered_titles = set()
     unanswered = []
+    filled_once = set()  # ids of "repeat" entries already used on a page
     for page_no, cards in enumerate(pages, start=1):
         used = set()
         deferred = []
+        before = list(pending)
         for tier in TIERS:
             next_round = []
             for field in pending:
@@ -491,6 +530,7 @@ def check_structure(pages, fields, aliases=None, auto_tick=True):
                                 + (f" [{found}]" if found else "") + f": {text}"))
             pending = next_round
         pending = pending + deferred
+        pending += repeat_again(before, pending, filled_once)
         unanswered += [(page_no, card) for i, card in enumerate(cards) if i not in used]
 
     sections = {norm(card.get("section", "")) for cards in pages for card in cards}
@@ -500,6 +540,8 @@ def check_structure(pages, fields, aliases=None, auto_tick=True):
         key = (question, field.get("section") or "")
         if key in misses:
             entries.append(("PROBLEM", f'"{question}": {misses[key]}'))
+        elif id(field) in filled_once:
+            continue  # a "repeat" entry used on an earlier page: nothing more to report
         elif section and not any(section in s for s in sections):
             entries.append(("SKIPPED", f'"{question}": the form has no "{field.get("section")}" section'))
         elif field.get("optional"):
@@ -560,8 +602,12 @@ def validate(data, url=None, file_exists=os.path.isfile, resolve=lambda p: p):
     if "auto_tick_confirmations" in data and not isinstance(data["auto_tick_confirmations"], bool):
         problems.append('"auto_tick_confirmations" must be true or false.')
     profile = data.get("profile", {})
-    if not isinstance(profile, dict) or not all(isinstance(v, (str, int, float)) for v in profile.values()):
-        problems.append('"profile" must look like {"first_name": "...", "last_name": "..."}.')
+    plain = (str, int, float)
+    if not isinstance(profile, dict) or not all(
+            isinstance(v, plain) or (isinstance(v, list) and all(isinstance(x, plain) for x in v))
+            for v in profile.values()):
+        problems.append('"profile" must look like {"first_name": "...", "committee": ["...", "..."]}: '
+                        'each answer is a text or a list of texts.')
         profile = {}
     fields = data.get("fields")
     if not isinstance(fields, list) or not fields:
@@ -586,6 +632,8 @@ def validate(data, url=None, file_exists=os.path.isfile, resolve=lambda p: p):
             problems.append(f'{label}: "optional" must be true or false.')
         if "section" in field and not isinstance(field["section"], str):
             problems.append(f'{label}: "section" must be a text, for example "SCOPE".')
+        if "repeat" in field and not isinstance(field["repeat"], bool):
+            problems.append(f'{label}: "repeat" must be true or false.')
         unknown = placeholders(field.get("value")) - set(profile)
         if unknown:
             problems.append(f'{label}: {{{", ".join(sorted(unknown))}}} is not in "profile".')
@@ -598,8 +646,7 @@ def validate(data, url=None, file_exists=os.path.isfile, resolve=lambda p: p):
                 problems.append(f"{label}: the file does not exist: {path}")
             continue
         value = render(field.get("value"), profile)
-        if value in (None, "", []) or (isinstance(value, list) and not any(str(v).strip() for v in value)) \
-                or (isinstance(value, str) and not value.strip()):
+        if is_empty(value) and not field.get("optional"):  # an optional one left empty is skipped
             problems.append(f'{label}: "value" is empty.')
         if ftype == "multi" and not isinstance(field.get("value"), list):
             problems.append(f'{label}: type "multi" needs a list, for example ["A", "B"].')

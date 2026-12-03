@@ -43,9 +43,20 @@ WHEN SOMETHING IS WRONG WITH THE LINK OR THE FORM
     window, the app waits and then continues by itself.
 
 THE ANSWERS FILE (data.json)
-  "profile": your details, written once:
-      "profile": { "last_name": "...", "first_name": "...", "phone": "...", "email": "..." }
-    In any answer, {first_name}, {last_name}... are replaced by these.
+  "profile" (at the top): ALL YOUR ANSWERS, written once. Normally this is the only
+  part to change:
+      "last_name", "first_name", "phone", "email"
+      "committee"      your local committee; a list = acceptable answers, first found is used:
+                       ["Marrakech - AEMM", "Marrakech", "AEMM"]
+      "faculty"        "FMPM"
+      "year"           "6" (picks "6ème année ...")
+      "first_session"  what you applied to in the first session, e.g. "SCOPE et SCORE"
+      "programme"      "SCOPE" or "SCORE"
+      "choice_1" ... "choice_5"   your destinations, in order. They are used for whichever
+                       destination page the form shows (SCOPE or SCORE, or both).
+                       A list = acceptable answers: ["Norvège", "Tchéquie"].
+                       Leave "choice_4" / "choice_5" empty ("") if you have none.
+    The questions below use them as {committee}, {choice_1}..., e.g. "value": "{choice_1}".
 
   "fields": one entry per question:
     "question"  the question as written on the form
@@ -64,10 +75,14 @@ THE ANSWERS FILE (data.json)
     "optional"  true = fill it if the form has it, otherwise just skip it.
                 Use it to list several ways a form may ask the same thing, e.g. both
                 "Nom" + "Prénom" and "Nom complet": whichever is on the form is filled.
-    "section"   only for questions asked once per programme, e.g. the 5 destinations:
+                An optional question whose answer is empty is skipped.
+    "repeat"    true = the answer is used again on a later page asking the same thing,
+                e.g. the destinations asked once for SCOPE and once for SCORE.
+    "section"   (instead of "repeat") to give DIFFERENT answers per programme:
                 "section": "SCOPE" answers them only on the page titled "... (SCOPE)",
                 "section": "SCORE" only on the SCORE page. Keep one set per programme;
                 the set of the programme you did not choose is skipped automatically.
+    "click_before"  true = click into the box first, then type (slower).
 
   Required confirmation boxes are ticked even if they are not in "fields":
     a required checkbox question with a single box, or whose boxes all confirm
@@ -75,7 +90,6 @@ THE ANSWERS FILE (data.json)
     The log shows each one. A required question with ordinary choices (e.g.
     countries) is never ticked this way: add it to "fields".
     To turn this off: "auto_tick_confirmations": false  (next to "submit").
-    "click_before"  true = click into the box first, then type (slower).
 
   "option_aliases": other names of an option, e.g. "CZ": ["Tchéquie", "Czech Republic"].
 
